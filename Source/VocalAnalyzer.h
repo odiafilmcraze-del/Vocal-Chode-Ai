@@ -72,7 +72,7 @@ public:
     VocalAnalysisResult analyzeFile (const juce::File& file) const;
 
 private:
-    juce::AudioFormatManager formatManager;
+    mutable juce::AudioFormatManager formatManager;
 };
 
 } // namespace VocalAI
