@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(VocalChordAI VERSION 1.0.0)
+project(VocalChordAI VERSION 2.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,7 @@ juce_add_plugin(VocalChordAI
     COMPANY_NAME "RagaLab"
     PLUGIN_MANUFACTURER_CODE RgLb
     PLUGIN_CODE VcAi
-    FORMATS VST3
+    FORMATS VST3 Standalone
     PRODUCT_NAME "VocalChord AI"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
