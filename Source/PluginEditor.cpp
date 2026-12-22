@@ -95,6 +95,7 @@ void MidiDragTile::mouseDrag (const juce::MouseEvent& e)
     const auto midiFile = processor.prepareTempMidiFile();
     if (midiFile.existsAsFile())
         juce::DragAndDropContainer::performExternalDragDropOfFiles ({ midiFile.getFullPathName() }, false, this);
+    dragStarted = false;
 }
 
 void MidiDragTile::mouseUp (const juce::MouseEvent&)
@@ -107,15 +108,18 @@ VocalChordAudioProcessorEditor::VocalChordAudioProcessorEditor (VocalChordAudioP
     : AudioProcessorEditor (&p), audioProcessor (p), midiDragTile (p)
 {
     setLookAndFeel (&lookAndFeel);
-    setSize (820, 520);
+    setSize (880, 520);
 
     for (size_t i = 0; i < VocalAI::kRootNames.size(); ++i)
         rootBox.addItem (VocalAI::kRootNames[i], static_cast<int> (i + 1));
     for (size_t i = 0; i < VocalAI::kScales.size(); ++i)
         scaleBox.addItem (VocalAI::kScales[i].name, static_cast<int> (i + 1));
 
-    barsBox.addItem ("4 Bars", 1);
-    barsBox.addItem ("8 Bars", 2);
+    barsBox.addItem ("Full Vocal", 1);
+    barsBox.addItem ("4 Bars", 2);
+    barsBox.addItem ("8 Bars", 3);
+    barsBox.addItem ("16 Bars", 4);
+    barsBox.addItem ("32 Bars", 5);
 
     for (size_t i = 0; i < VocalAI::kStyleNames.size(); ++i)
         styleBox.addItem (VocalAI::kStyleNames[i], static_cast<int> (i + 1));
@@ -125,6 +129,7 @@ VocalChordAudioProcessorEditor::VocalChordAudioProcessorEditor (VocalChordAudioP
     setupBox (barsBox,  barsLabel,  "PROGRESSION");
     setupBox (styleBox, styleLabel, "CHORD STYLE");
 
+    setupKnob (bpmSlider,        bpmLabel,        "BPM",            "");
     setupKnob (humanizeSlider,   humanizeLabel,   "HUMAN TOUCH",    "%");
     setupKnob (strumSlider,      strumLabel,      "CHORD STRUM",    " ms");
     setupKnob (melodySlider,     melodyLabel,     "COUNTER MELODY", "%");
@@ -140,6 +145,7 @@ VocalChordAudioProcessorEditor::VocalChordAudioProcessorEditor (VocalChordAudioP
     barsBox.onChange  = regenCallback;
     styleBox.onChange = regenCallback;
 
+    bpmSlider.onValueChange      = regenCallback;
     humanizeSlider.onValueChange = regenCallback;
     strumSlider.onValueChange    = regenCallback;
     melodySlider.onValueChange   = regenCallback;
@@ -180,6 +186,7 @@ VocalChordAudioProcessorEditor::VocalChordAudioProcessorEditor (VocalChordAudioP
     barsAttachment       = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, "bars", barsBox);
     styleAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, "style", styleBox);
 
+    bpmAttachment        = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bpm", bpmSlider);
     humanizeAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "humanize", humanizeSlider);
     strumAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "strumMs", strumSlider);
     melodyAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "melody", melodySlider);
@@ -413,25 +420,39 @@ void VocalChordAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (kCardBorder);
     g.drawRoundedRectangle (chordsPanelBounds.toFloat(), 10.0f, 1.0f);
 
-    g.setColour (kTextMuted);
-    g.setFont (juce::Font (11.0f, juce::Font::bold));
-    g.drawText ("GENERATED VOCAL-FIT CHORD PROGRESSION  +  COUNTER-MELODY",
-                chordsPanelBounds.getX() + 14, chordsPanelBounds.getY() + 8,
-                460, 18, juce::Justification::centredLeft);
-
-    const int nBars = std::max (1, static_cast<int> (arr.chords.size()));
-    const auto cardsArea = chordsPanelBounds.reduced (14, 12).withTrimmedTop (22);
-    const int gap = 8;
-    const int cardW = (cardsArea.getWidth() - gap * (nBars - 1)) / nBars;
+    const int totalBars = std::max (1, static_cast<int> (arr.chords.size()));
     const double currentBeat = audioProcessor.getPlayheadBeat();
     const bool playing = audioProcessor.isPreviewPlaying();
+    const int activeBarIdx = playing ? std::clamp (static_cast<int> (currentBeat / 4.0), 0, totalBars - 1) : 0;
 
-    for (int i = 0; i < nBars; ++i)
+    // Show up to 8 bars at a time (auto-pages as playhead moves through Full Vocal)
+    const int pageSize = std::min (8, totalBars);
+    const int pageStart = (activeBarIdx / 8) * 8;
+    const int pageEnd = std::min (totalBars, pageStart + pageSize);
+    const int visibleBars = std::max (1, pageEnd - pageStart);
+
+    juce::String panelTitle = "CHORD PROGRESSION  (" + juce::String (totalBars) + " BARS @ "
+                            + juce::String (juce::roundToInt (arr.bpm)) + " BPM)";
+    if (totalBars > 8)
+        panelTitle << "   |   SHOWING BARS " << (pageStart + 1) << "-" << pageEnd;
+
+    g.setColour (kTextMuted);
+    g.setFont (juce::Font (11.0f, juce::Font::bold));
+    g.drawText (panelTitle,
+                chordsPanelBounds.getX() + 14, chordsPanelBounds.getY() + 8,
+                chordsPanelBounds.getWidth() - 28, 18, juce::Justification::centredLeft);
+
+    const auto cardsArea = chordsPanelBounds.reduced (14, 12).withTrimmedTop (22);
+    const int gap = 8;
+    const int cardW = (cardsArea.getWidth() - gap * (visibleBars - 1)) / visibleBars;
+
+    for (int slot = 0; slot < visibleBars; ++slot)
     {
-        const auto& ch = arr.chords[static_cast<size_t> (i)];
-        const bool isActiveBar = playing && (currentBeat >= i * 4.0 && currentBeat < (i + 1) * 4.0);
+        const int barIdx = pageStart + slot;
+        const auto& ch = arr.chords[static_cast<size_t> (barIdx)];
+        const bool isActiveBar = playing && (barIdx == activeBarIdx);
 
-        juce::Rectangle<int> box (cardsArea.getX() + i * (cardW + gap), cardsArea.getY(), cardW, cardsArea.getHeight());
+        juce::Rectangle<int> box (cardsArea.getX() + slot * (cardW + gap), cardsArea.getY(), cardW, cardsArea.getHeight());
         g.setColour (isActiveBar ? juce::Colour (0xFF1D3342) : juce::Colour (0xFF0E121A));
         g.fillRoundedRectangle (box.toFloat(), 7.0f);
         g.setColour (isActiveBar ? kSky : kCardBorder);
@@ -439,10 +460,10 @@ void VocalChordAudioProcessorEditor::paint (juce::Graphics& g)
 
         g.setColour (kTextMuted);
         g.setFont (juce::Font (10.0f, juce::Font::bold));
-        g.drawText ("BAR " + juce::String (i + 1), box.withTrimmedBottom (box.getHeight() - 18), juce::Justification::centred);
+        g.drawText ("BAR " + juce::String (barIdx + 1), box.withTrimmedBottom (box.getHeight() - 18), juce::Justification::centred);
 
         g.setColour (isActiveBar ? kSky : kAmber);
-        g.setFont (juce::Font (nBars == 8 ? 16.0f : 21.0f, juce::Font::bold));
+        g.setFont (juce::Font (visibleBars >= 6 ? 16.0f : 21.0f, juce::Font::bold));
         g.drawText (ch.chordName, box.reduced (2, 14), juce::Justification::centred);
 
         g.setColour (kTeal);
@@ -488,23 +509,24 @@ void VocalChordAudioProcessorEditor::resized()
     styleLabel.setBounds (cx, row1Y, wStyle, 15);
     styleBox.setBounds   (cx, row1Y + 17, wStyle, 28);
 
-    // Row 2: 4 Knobs + MIDI Drag-and-Drop Tile on the right
+    // Row 2: 5 Knobs (BPM + 4) + MIDI Drag-and-Drop Tile on the right
     const int row2Y = 232;
     const int dragTileW = 174;
     const int knobsAreaW = usableW - dragTileW - 12;
-    const int knobW = knobsAreaW / 4;
+    const int knobW = knobsAreaW / 5;
 
     auto placeKnob = [&] (int idx, juce::Slider& slider, juce::Label& label)
     {
         const int kx = startX + idx * knobW;
         label.setBounds  (kx, row2Y, knobW, 15);
-        slider.setBounds (kx + (knobW - 92) / 2, row2Y + 16, 92, 80);
+        slider.setBounds (kx + (knobW - 88) / 2, row2Y + 16, 88, 80);
     };
 
-    placeKnob (0, humanizeSlider,   humanizeLabel);
-    placeKnob (1, strumSlider,      strumLabel);
-    placeKnob (2, melodySlider,     melodyLabel);
-    placeKnob (3, previewVolSlider, previewVolLabel);
+    placeKnob (0, bpmSlider,        bpmLabel);
+    placeKnob (1, humanizeSlider,   humanizeLabel);
+    placeKnob (2, strumSlider,      strumLabel);
+    placeKnob (3, melodySlider,     melodyLabel);
+    placeKnob (4, previewVolSlider, previewVolLabel);
 
     midiDragTile.setBounds (getWidth() - 28 - dragTileW, row2Y + 14, dragTileW, 82);
 

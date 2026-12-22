@@ -39,7 +39,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout VocalChordAudioProcessor::cr
         juce::ParameterID ("scale", 1), "Scale / Raga", scaleNames, 0));
 
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID ("bars", 1), "Length", juce::StringArray { "4 Bars", "8 Bars" }, 0));
+        juce::ParameterID ("bars", 1), "Length", juce::StringArray { "Full Vocal", "4 Bars", "8 Bars", "16 Bars", "32 Bars" }, 0));
+
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("bpm", 1), "BPM",
+        juce::NormalisableRange<float> (50.0f, 200.0f, 1.0f), 90.0f));
 
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID ("style", 1), "Style", makeChoiceArray (VocalAI::kStyleNames), 0));
@@ -106,6 +110,12 @@ void VocalChordAudioProcessor::loadAndAnalyzeVocal (const juce::File& file)
 
         if (auto* scaleParam = apvts.getParameter ("scale"))
             scaleParam->setValueNotifyingHost (scaleParam->convertTo0to1 (static_cast<float> (analyzed.detectedScaleIndex)));
+
+        if (auto* bpmParam = apvts.getParameter ("bpm"))
+        {
+            const float clampedBpm = std::clamp (static_cast<float> (std::round (analyzed.detectedBpm)), 50.0f, 200.0f);
+            bpmParam->setValueNotifyingHost (bpmParam->convertTo0to1 (clampedBpm));
+        }
     }
 
     variationSeed.store (0, std::memory_order_relaxed);
@@ -123,35 +133,66 @@ void VocalChordAudioProcessor::regenerateArrangement (bool bumpSeed)
     if (bumpSeed)
         variationSeed.fetch_add (1, std::memory_order_relaxed);
 
-    const int rootPc     = juce::roundToInt (apvts.getRawParameterValue ("root")->load());
-    const int scaleIdx   = juce::roundToInt (apvts.getRawParameterValue ("scale")->load());
-    const int barsChoice = juce::roundToInt (apvts.getRawParameterValue ("bars")->load());
-    const int styleIdx   = juce::roundToInt (apvts.getRawParameterValue ("style")->load());
+    const int rootPc     = static_cast<int> (apvts.getRawParameterValue ("root")->load());
+    const int scaleIdx   = static_cast<int> (apvts.getRawParameterValue ("scale")->load());
+    const int barsChoice = static_cast<int> (apvts.getRawParameterValue ("bars")->load());
+    const int styleIdx   = static_cast<int> (apvts.getRawParameterValue ("style")->load());
+    const double bpm     = static_cast<double> (apvts.getRawParameterValue ("bpm")->load());
     const float humanize = apvts.getRawParameterValue ("humanize")->load() * 0.01f;
     const float strumMs  = apvts.getRawParameterValue ("strumMs")->load();
     const float melody   = apvts.getRawParameterValue ("melody")->load() * 0.01f;
-    const int numBars    = (barsChoice == 1) ? 8 : 4;
+    const int seed       = variationSeed.load (std::memory_order_relaxed);
 
     const juce::ScopedLock sl (dataLock);
+
+    int numBars = 8;
+    if (barsChoice == 0) // Full Vocal
+    {
+        if (currentAnalysis.valid && currentAnalysis.durationSeconds > 1.0)
+        {
+            const double exactBars = (currentAnalysis.durationSeconds * bpm) / 240.0;
+            numBars = static_cast<int> (std::ceil (exactBars / 4.0) * 4.0);
+            numBars = std::clamp (numBars, 4, 128);
+        }
+        else
+        {
+            numBars = 8;
+        }
+    }
+    else if (barsChoice == 1) numBars = 4;
+    else if (barsChoice == 2) numBars = 8;
+    else if (barsChoice == 3) numBars = 16;
+    else if (barsChoice == 4) numBars = 32;
+
     currentArrangement = VocalAI::ChordMelodyEngine::generate (
-        currentAnalysis, rootPc, scaleIdx, numBars, styleIdx,
-        humanize, strumMs, melody, variationSeed.load (std::memory_order_relaxed));
+        currentAnalysis, rootPc, scaleIdx, bpm, numBars, styleIdx,
+        humanize, strumMs, melody, seed);
 }
 
 juce::File VocalChordAudioProcessor::prepareTempMidiFile()
 {
-    const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory);
-    const auto outFile = tempDir.getChildFile ("VocalChordAI_Progression.mid");
+    const auto dragDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("VocalChordAI_Drag");
+    dragDir.createDirectory();
+
+    // Clean up older temp MIDI files to prevent clutter
+    for (const auto& oldFile : dragDir.findChildFiles (juce::File::findFiles, false, "*.mid"))
+        oldFile.deleteFile();
+
+    const auto stamp = juce::String (juce::Time::getMillisecondCounter());
+    const auto outFile = dragDir.getChildFile ("VocalChordAI_" + stamp + ".mid");
 
     const juce::ScopedLock sl (dataLock);
-    VocalAI::ChordMelodyEngine::writeMidiFile (currentArrangement, outFile, true, true);
+    const bool includeMelody = (currentArrangement.styleIndex != 1);
+    VocalAI::ChordMelodyEngine::writeMidiFile (currentArrangement, outFile, true, includeMelody);
     return outFile;
 }
 
 bool VocalChordAudioProcessor::exportMidiToFile (const juce::File& destFile)
 {
     const juce::ScopedLock sl (dataLock);
-    return VocalAI::ChordMelodyEngine::writeMidiFile (currentArrangement, destFile, true, true);
+    const bool includeMelody = (currentArrangement.styleIndex != 1);
+    return VocalAI::ChordMelodyEngine::writeMidiFile (currentArrangement, destFile, true, includeMelody);
 }
 
 void VocalChordAudioProcessor::togglePreviewPlayback() noexcept

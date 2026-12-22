@@ -59,6 +59,11 @@ struct VocalAnalysisResult
     std::array<float, kNumSlices> sliceVoicedRatio{};
     std::array<float, kNumSlices> sliceAvgMidi{};
 
+    // Detected main chorus / hook region (in slice indices 0..kNumSlices-1)
+    int chorusStartSlice = 0;
+    int chorusEndSlice = 16;
+    std::array<float, 16> chorusMotifMidi{}; // 16-step pitch contour of the main chorus
+
     // UI visualization data (120 display bins)
     static constexpr int kDisplayBins = 120;
     std::array<float, kDisplayBins> waveformPeaks{};
@@ -72,7 +77,7 @@ public:
     VocalAnalysisResult analyzeFile (const juce::File& file) const;
 
 private:
-    mutable juce::AudioFormatManager formatManager;
+    juce::AudioFormatManager formatManager;
 };
 
 } // namespace VocalAI

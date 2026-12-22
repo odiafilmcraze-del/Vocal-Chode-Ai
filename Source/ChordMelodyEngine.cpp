@@ -14,57 +14,128 @@ int positiveMod (int a, int m)
     return r < 0 ? r + m : r;
 }
 
-int degreeToMidi (int rootPc, const ScaleDef& sc, int absDegree)
+int quantizeMidiToScale (float rawMidi, int rootPc, const ScaleDef& scale, int minMidi, int maxMidi)
 {
-    const int n = sc.count;
-    int q = absDegree / n;
-    int r = absDegree % n;
-    if (r < 0)
+    int base = static_cast<int> (std::round (rawMidi));
+    base = std::clamp (base, minMidi, maxMidi);
+
+    int bestNote = base;
+    int bestDist = 999;
+
+    for (int cand = std::max (minMidi, base - 6); cand <= std::min (maxMidi, base + 6); ++cand)
     {
-        r += n;
-        --q;
-    }
-    return rootPc + q * 12 + sc.intervals[static_cast<size_t> (r)];
-}
-
-juce::String classifyTriadSuffix (int rootMidi, int thirdMidi, int fifthMidi)
-{
-    const int i3 = thirdMidi - rootMidi;
-    const int i5 = fifthMidi - rootMidi;
-
-    if (i3 == 4 && i5 == 7)  return "";      // Major
-    if (i3 == 3 && i5 == 7)  return "m";     // Minor
-    if (i3 == 3 && i5 == 6)  return "dim";   // Diminished
-    if (i3 == 4 && i5 == 8)  return "aug";   // Augmented
-    if (i3 == 2 && i5 == 7)  return "sus2";
-    if (i3 == 5 && i5 == 7)  return "sus4";
-    return "5";
-}
-
-int snapMidiToScale (int targetMidi, int rootPc, const ScaleDef& sc)
-{
-    int bestNote = targetMidi;
-    int bestDist = 100;
-    for (int oct = 2; oct <= 7; ++oct)
-    {
-        for (int i = 0; i < sc.count; ++i)
+        const int rel = positiveMod (cand - rootPc, 12);
+        bool inScale = false;
+        for (int i = 0; i < scale.count; ++i)
         {
-            const int cand = rootPc + oct * 12 + sc.intervals[static_cast<size_t> (i)];
-            const int dist = std::abs (cand - targetMidi);
-            if (dist < bestDist)
+            if (scale.intervals[static_cast<size_t> (i)] == rel)
             {
-                bestDist = dist;
+                inScale = true;
+                break;
+            }
+        }
+        if (inScale)
+        {
+            const int d = std::abs (cand - base);
+            if (d < bestDist)
+            {
+                bestDist = d;
                 bestNote = cand;
             }
         }
     }
-    return std::clamp (bestNote, 36, 96);
+    return bestNote;
 }
+
+struct TriadVoicing
+{
+    int degree = 0;
+    int rootPc = 0;
+    std::array<int, 4> pcs{};
+    int count = 3;
+    juce::String quality;
+};
+
+TriadVoicing buildDiatonicChord (int rootPc, const ScaleDef& scale, int degreeIdx, bool addSeventh)
+{
+    TriadVoicing tv;
+    tv.degree = positiveMod (degreeIdx, scale.count);
+
+    const int i0 = scale.intervals[static_cast<size_t> (tv.degree)];
+    const int i2 = scale.intervals[static_cast<size_t> ((tv.degree + 2) % scale.count)];
+    const int i4 = scale.intervals[static_cast<size_t> ((tv.degree + 4) % scale.count)];
+    const int i6 = scale.intervals[static_cast<size_t> ((tv.degree + 6) % scale.count)];
+
+    tv.rootPc = positiveMod (rootPc + i0, 12);
+    const int thirdPc = positiveMod (rootPc + i2, 12);
+    const int fifthPc = positiveMod (rootPc + i4, 12);
+    const int seventhPc = positiveMod (rootPc + i6, 12);
+
+    tv.pcs[0] = tv.rootPc;
+    tv.pcs[1] = thirdPc;
+    tv.pcs[2] = fifthPc;
+    tv.count = 3;
+
+    if (addSeventh && scale.count >= 6)
+    {
+        tv.pcs[3] = seventhPc;
+        tv.count = 4;
+    }
+
+    const int thirdInt = positiveMod (thirdPc - tv.rootPc, 12);
+    const int fifthInt = positiveMod (fifthPc - tv.rootPc, 12);
+
+    if (thirdInt == 4 && fifthInt == 7)       tv.quality = addSeventh ? "maj7" : "";
+    else if (thirdInt == 3 && fifthInt == 7)  tv.quality = addSeventh ? "m7" : "m";
+    else if (thirdInt == 3 && fifthInt == 6)  tv.quality = "dim";
+    else if (thirdInt == 4 && fifthInt == 8)  tv.quality = "aug";
+    else if (thirdInt == 2 || thirdInt == 5)  tv.quality = "sus";
+    else                                      tv.quality = "";
+
+    return tv;
+}
+
+// Smooth voice-leading around MIDI 52..68 (warm piano mid-register)
+std::array<int, 4> voiceChordSmoothly (const TriadVoicing& tv, int prevCenterMidi, int& outCount)
+{
+    std::array<int, 4> notes{};
+    outCount = tv.count;
+
+    // Bass / root in octave 3 (48..59)
+    int bass = 48 + tv.pcs[0];
+    if (bass > 55) bass -= 12;
+    notes[0] = bass;
+
+    // Upper voices voice-led near prevCenterMidi (default 60)
+    for (int k = 1; k < tv.count; ++k)
+    {
+        int bestNote = 60 + tv.pcs[static_cast<size_t> (k)];
+        int bestDist = 999;
+        for (int oct = 3; oct <= 5; ++oct)
+        {
+            const int cand = oct * 12 + tv.pcs[static_cast<size_t> (k)];
+            if (cand < 53 || cand > 74)
+                continue;
+            const int d = std::abs (cand - prevCenterMidi);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                bestNote = cand;
+            }
+        }
+        notes[static_cast<size_t> (k)] = bestNote;
+    }
+
+    std::sort (notes.begin() + 1, notes.begin() + tv.count);
+    return notes;
+}
+
 } // namespace
 
 GeneratedArrangement ChordMelodyEngine::generate (const VocalAnalysisResult& analysis,
                                                   int rootPc,
                                                   int scaleIndex,
+                                                  double bpm,
                                                   int numBars,
                                                   int styleIndex,
                                                   float humanizeAmount,
@@ -72,267 +143,293 @@ GeneratedArrangement ChordMelodyEngine::generate (const VocalAnalysisResult& ana
                                                   float melodyDensity,
                                                   int variationSeed)
 {
-    GeneratedArrangement out;
-    out.rootPc = positiveMod (rootPc, 12);
-    out.scaleIndex = std::clamp (scaleIndex, 0, static_cast<int> (kScales.size()) - 1);
-    out.numBars = (numBars == 8) ? 8 : 4;
-    out.bpm = analysis.valid ? analysis.detectedBpm : 120.0;
+    GeneratedArrangement arr;
+    arr.rootPc = positiveMod (rootPc, 12);
+    arr.scaleIndex = std::clamp (scaleIndex, 0, static_cast<int> (kScales.size()) - 1);
+    arr.bpm = std::clamp (bpm, 50.0, 200.0);
+    arr.numBars = std::clamp (numBars, 4, 128);
+    arr.styleIndex = std::clamp (styleIndex, 0, static_cast<int> (kStyleNames.size()) - 1);
 
-    const auto& sc = kScales[static_cast<size_t> (out.scaleIndex)];
-    std::mt19937 rng (static_cast<uint32_t> (variationSeed * 7919 + out.rootPc * 131 + out.scaleIndex * 17 + styleIndex * 37));
-    std::uniform_real_distribution<float> uniSigned (-1.0f, 1.0f);
-    std::uniform_real_distribution<float> uni01 (0.0f, 1.0f);
+    const auto& scale = kScales[static_cast<size_t> (arr.scaleIndex)];
+    const bool isBasicChordsOnly = (arr.styleIndex == 1);
+    const bool isRomanticChorus  = (arr.styleIndex == 0);
+    const bool isEmotional       = (arr.styleIndex == 3);
+    const bool isUplifting       = (arr.styleIndex == 4);
+    const bool isSufiDrone       = (arr.styleIndex == 5);
 
-    // Precompute diatonic/raga chord candidates for each scale degree
-    struct CandidateChord
+    // Deterministic per-vocal + per-seed RNG so every vocal gets a unique pattern
+    uint32_t vocalHash = static_cast<uint32_t> (variationSeed * 2654435761u) ^ 0x9E3779B9u;
+    if (analysis.valid)
     {
-        int degreeIdx = 0;
-        int chordRootPc = 0;
-        juce::String label;
-        juce::String swara;
-        std::array<int, 4> notes{};
-        int count = 3;
-    };
-
-    std::vector<CandidateChord> candidates;
-    for (int d = 0; d < sc.count; ++d)
-    {
-        CandidateChord c;
-        c.degreeIdx = d;
-        const int n1 = degreeToMidi (out.rootPc, sc, d);
-        const int n3 = degreeToMidi (out.rootPc, sc, d + 2);
-        const int n5 = degreeToMidi (out.rootPc, sc, d + 4);
-        c.chordRootPc = positiveMod (n1, 12);
-
-        const int relSwara = positiveMod (c.chordRootPc - out.rootPc, 12);
-        c.swara = kSwaraShort[static_cast<size_t> (relSwara)];
-        c.label = juce::String (kRootNames[static_cast<size_t> (c.chordRootPc)]) + classifyTriadSuffix (n1, n3, n5);
-
-        // Place chord in warm mid-register (C3..B3 root + bass octave below)
-        int baseRoot = 48 + c.chordRootPc;
-        if (baseRoot > 57)
-            baseRoot -= 12;
-
-        c.notes[0] = baseRoot - 12;                       // Bass note (C2..A2)
-        c.notes[1] = baseRoot;                            // Root
-        c.notes[2] = baseRoot + (n3 - n1);                // 3rd
-        c.notes[3] = baseRoot + (n5 - n1);                // 5th
-        c.count = 4;
-        candidates.push_back (c);
+        for (int i = 0; i < 12; ++i)
+            vocalHash ^= static_cast<uint32_t> (analysis.globalChroma[static_cast<size_t> (i)] * 10000.0f) + (vocalHash << 6) + (vocalHash >> 2);
     }
+    std::mt19937 rng (vocalHash);
+    std::uniform_real_distribution<float> uni01 (0.0f, 1.0f);
+    std::uniform_real_distribution<float> uniSigned (-1.0f, 1.0f);
 
-    // Step 1: Select best chord per bar matching the vocal notes sung in that bar
+    // Pick a romantic arpeggio pattern variant per vocal (0..3)
+    const int arpPatternVariant = static_cast<int> (vocalHash % 4u);
+
+    // Default fallback progressions (in scale degrees)
+    std::vector<int> fallbackProg = { 0, 5, 3, 4 }; // I - vi - IV - V
+    if (isEmotional)      fallbackProg = { 0, 5, 3, 4 };
+    else if (isUplifting) fallbackProg = { 0, 4, 5, 3 };
+    else if (isSufiDrone) fallbackProg = { 0, 0, 3, 0 };
+
+    const double strumBeats = (static_cast<double> (strumMs) / 1000.0) * (arr.bpm / 60.0);
+    int prevCenterMidi = 62;
     int prevDegree = -1;
-    for (int bar = 0; bar < out.numBars; ++bar)
+
+    arr.chords.reserve (static_cast<size_t> (arr.numBars));
+
+    for (int bar = 0; bar < arr.numBars; ++bar)
     {
-        std::array<float, 12> barPitchWeights{};
-        float barVoicedSum = 0.0f;
+        // Map this bar to the vocal's normalized slice range
+        int chosenDegree = fallbackProg[static_cast<size_t> (bar % static_cast<int> (fallbackProg.size()))];
 
         if (analysis.valid)
         {
-            const int sStart = (bar * VocalAnalysisResult::kNumSlices) / out.numBars;
-            const int sEnd   = ((bar + 1) * VocalAnalysisResult::kNumSlices) / out.numBars;
-            for (int s = sStart; s < sEnd; ++s)
+            const int s0 = std::clamp ((bar * VocalAnalysisResult::kNumSlices) / arr.numBars, 0, VocalAnalysisResult::kNumSlices - 1);
+            const int s1 = std::clamp (((bar + 1) * VocalAnalysisResult::kNumSlices) / arr.numBars, s0 + 1, VocalAnalysisResult::kNumSlices);
+
+            std::array<float, 12> barChroma{};
+            float voicedSum = 0.0f;
+            for (int s = s0; s < s1; ++s)
             {
-                barVoicedSum += analysis.sliceVoicedRatio[static_cast<size_t> (s)];
+                voicedSum += analysis.sliceVoicedRatio[static_cast<size_t> (s)];
                 for (int pc = 0; pc < 12; ++pc)
-                    barPitchWeights[static_cast<size_t> (pc)] += analysis.slicePitchWeights[static_cast<size_t> (s)][static_cast<size_t> (pc)];
+                    barChroma[static_cast<size_t> (pc)] += analysis.slicePitchWeights[static_cast<size_t> (s)][static_cast<size_t> (pc)];
+            }
+
+            if (voicedSum > 0.12f * static_cast<float> (s1 - s0))
+            {
+                float bestScore = -1e9f;
+                int bestDeg = chosenDegree;
+
+                for (int deg = 0; deg < scale.count; ++deg)
+                {
+                    const auto tv = buildDiatonicChord (arr.rootPc, scale, deg, false);
+                    float score = barChroma[static_cast<size_t> (tv.pcs[0])] * 1.45f
+                                + barChroma[static_cast<size_t> (tv.pcs[1])] * 1.15f
+                                + barChroma[static_cast<size_t> (tv.pcs[2])] * 1.05f;
+
+                    // Cadence preference: Bar 0 prefers tonic (I), last bar prefers V or I
+                    if (bar == 0 && deg == 0) score += 0.45f;
+                    if (bar == arr.numBars - 1 && (deg == 0 || deg == 4)) score += 0.30f;
+
+                    // Avoid boring static repeats unless Sufi Drone
+                    if (!isSufiDrone && deg == prevDegree) score *= 0.84f;
+
+                    // Gentle preference for strong pop/romantic degrees (I, IV, V, vi)
+                    if (deg == 0 || deg == 3 || deg == 4 || deg == 5) score += 0.12f;
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestDeg = deg;
+                    }
+                }
+                chosenDegree = bestDeg;
+            }
+        }
+
+        prevDegree = chosenDegree;
+        const bool useSeventh = (isRomanticChorus || isEmotional) && (bar % 2 == 1) && (scale.count >= 7);
+        const auto tv = buildDiatonicChord (arr.rootPc, scale, chosenDegree, useSeventh);
+
+        BarChordInfo info;
+        info.barIndex = bar;
+        info.degreeIndex = chosenDegree;
+        info.chordRootPc = tv.rootPc;
+        info.chordName = juce::String (kRootNames[static_cast<size_t> (tv.rootPc)]) + tv.quality;
+        info.swaraLabel = kSwaraShort[static_cast<size_t> (positiveMod (tv.rootPc - arr.rootPc, 12))];
+        info.midiNotes = voiceChordSmoothly (tv, prevCenterMidi, info.noteCount);
+
+        int sumUpper = 0;
+        for (int k = 1; k < info.noteCount; ++k) sumUpper += info.midiNotes[static_cast<size_t> (k)];
+        if (info.noteCount > 1) prevCenterMidi = sumUpper / (info.noteCount - 1);
+
+        arr.chords.push_back (info);
+
+        const double barStart = static_cast<double> (bar) * 4.0;
+        auto jitterTime = [&] () { return static_cast<double> (uniSigned (rng) * humanizeAmount * 0.035f); };
+        auto jitterVel  = [&] (int baseVel) {
+            const int v = baseVel + static_cast<int> (std::round (uniSigned (rng) * humanizeAmount * 14.0f));
+            return std::clamp (v, 36, 122);
+        };
+
+        // --------------------------------------------------------------------
+        // 1. CHORDS LAYER (Channel 1)
+        // --------------------------------------------------------------------
+        if (isBasicChordsOnly)
+        {
+            // Clean, warm sustained piano chords (one full-bar chord per bar)
+            for (int k = 0; k < info.noteCount; ++k)
+            {
+                GeneratedNote n;
+                n.startBeats = std::max (0.0, barStart + static_cast<double> (k) * strumBeats + jitterTime());
+                n.durationBeats = std::max (0.5, 3.88 - static_cast<double> (k) * strumBeats);
+                n.midiNote = info.midiNotes[static_cast<size_t> (k)];
+                n.velocity = jitterVel (k == 0 ? 84 : 76);
+                n.channel = 1;
+                arr.notes.push_back (n);
+            }
+        }
+        else if (isRomanticChorus)
+        {
+            // Bata Chalu Chalu inspired flowing romantic piano arpeggio + warm bass
+            const int rootBass = info.midiNotes[0];
+            const int fifthNote = (info.noteCount >= 3) ? info.midiNotes[2] : (rootBass + 7);
+            const int thirdNote = (info.noteCount >= 2) ? info.midiNotes[1] : (rootBass + 4);
+            const int topNote   = (info.noteCount >= 4) ? info.midiNotes[3] : (rootBass + 12);
+
+            // Sustained warm left-hand bass on beat 0 and soft re-articulation on beat 2
+            {
+                GeneratedNote bass1;
+                bass1.startBeats = std::max (0.0, barStart + jitterTime());
+                bass1.durationBeats = 3.85;
+                bass1.midiNote = rootBass;
+                bass1.velocity = jitterVel (82);
+                bass1.channel = 1;
+                arr.notes.push_back (bass1);
+            }
+
+            // 8th-note broken chord rolling pattern (adapts per vocal via arpPatternVariant)
+            std::array<int, 8> arpSeq{};
+            if (arpPatternVariant == 0)
+                arpSeq = { rootBass, fifthNote, rootBass + 12, thirdNote, fifthNote, thirdNote, topNote, fifthNote };
+            else if (arpPatternVariant == 1)
+                arpSeq = { rootBass, thirdNote, fifthNote, topNote, fifthNote, thirdNote, fifthNote, topNote };
+            else if (arpPatternVariant == 2)
+                arpSeq = { rootBass, fifthNote, thirdNote, fifthNote, topNote, fifthNote, thirdNote, fifthNote };
+            else
+                arpSeq = { rootBass, fifthNote, topNote, thirdNote, fifthNote, topNote, thirdNote, fifthNote };
+
+            for (int step = 0; step < 8; ++step)
+            {
+                // Keep step 0 subtle since bass1 already plays it
+                if (step == 0) continue;
+
+                GeneratedNote n;
+                n.startBeats = std::max (0.0, barStart + static_cast<double> (step) * 0.5 + jitterTime());
+                n.durationBeats = (step == 7) ? 0.48 : 0.85; // overlapping pedal-like sustain
+                n.midiNote = std::clamp (arpSeq[static_cast<size_t> (step)], 48, 76);
+                const int baseVel = (step % 2 == 0) ? 74 : 62;
+                n.velocity = jitterVel (baseVel);
+                n.channel = 1;
+                arr.notes.push_back (n);
+            }
+        }
+        else if (isSufiDrone)
+        {
+            // Sustained root + 5th drone with gentle mid-bar swell
+            for (int k = 0; k < std::min (3, info.noteCount); ++k)
+            {
+                GeneratedNote n;
+                n.startBeats = std::max (0.0, barStart + static_cast<double> (k) * strumBeats);
+                n.durationBeats = 3.92;
+                n.midiNote = info.midiNotes[static_cast<size_t> (k)];
+                n.velocity = jitterVel (k == 0 ? 86 : 70);
+                n.channel = 1;
+                arr.notes.push_back (n);
             }
         }
         else
         {
-            // Default fallback tonic weight when no vocal loaded yet
-            barPitchWeights[static_cast<size_t> (out.rootPc)] = 1.0f;
+            // Auto Vocal-Fit / Emotional / Uplifting: expressive split-bar piano chords
+            const std::array<double, 2> hits = isUplifting ? std::array<double, 2> { 0.0, 2.5 }
+                                                           : std::array<double, 2> { 0.0, 2.0 };
+            for (size_t h = 0; h < hits.size(); ++h)
+            {
+                const double dur = (h == 0) ? (hits[1] - 0.1) : (3.9 - hits[1]);
+                for (int k = 0; k < info.noteCount; ++k)
+                {
+                    GeneratedNote n;
+                    n.startBeats = std::max (0.0, barStart + hits[h] + static_cast<double> (k) * strumBeats + jitterTime());
+                    n.durationBeats = std::max (0.35, dur);
+                    n.midiNote = info.midiNotes[static_cast<size_t> (k)];
+                    n.velocity = jitterVel (h == 0 ? 84 : 70);
+                    n.channel = 1;
+                    arr.notes.push_back (n);
+                }
+            }
         }
 
-        int bestCandIdx = 0;
-        float bestChordScore = -1e9f;
-
-        for (int ci = 0; ci < static_cast<int> (candidates.size()); ++ci)
+        // --------------------------------------------------------------------
+        // 2. CHORUS-TRACKING / LYRICAL MELODY LAYER (Channel 2)
+        //    Disabled in "Basic Chords Only" mode or when melodyDensity == 0
+        // --------------------------------------------------------------------
+        if (!isBasicChordsOnly && melodyDensity > 0.05f)
         {
-            const auto& cand = candidates[static_cast<size_t> (ci)];
-            const int pc1 = positiveMod (cand.notes[1], 12);
-            const int pc3 = positiveMod (cand.notes[2], 12);
-            const int pc5 = positiveMod (cand.notes[3], 12);
-
-            float score = 0.0f;
-
-            // Harmonic fit against actual vocal pitches sung in this bar
-            for (int pc = 0; pc < 12; ++pc)
+            const int stepsPerBar = 8; // 8th-note grid
+            for (int step = 0; step < stepsPerBar; ++step)
             {
-                const float w = barPitchWeights[static_cast<size_t> (pc)];
-                if (w <= 0.0001f)
+                // Density gate (stronger on beat 0, 2, 3.5 for romantic phrasing)
+                const bool isAccentStep = (step == 0 || step == 2 || step == 4 || step == 6);
+                const float prob = melodyDensity * (isAccentStep ? 0.92f : 0.48f);
+                if (uni01 (rng) > prob)
                     continue;
 
-                if (pc == pc1)
-                    score += w * 3.2f;
-                else if (pc == pc3 || pc == pc5)
-                    score += w * 2.5f;
-                else if (positiveMod (pc - pc1, 12) == 1 || positiveMod (pc1 - pc, 12) == 1)
-                    score -= w * 2.4f; // Penalize harsh minor-2nd clash with chord root
-                else if (positiveMod (pc - pc3, 12) == 1)
-                    score -= w * 1.6f; // Penalize b9 clash against chord 3rd
-                else
-                    score += w * 0.4f; // Passing / color tone
+                float targetMidi = static_cast<float> (info.midiNotes[static_cast<size_t> (info.noteCount - 1)] + 12);
+
+                if (analysis.valid)
+                {
+                    const int globalSlice = std::clamp (
+                        ((bar * stepsPerBar + step) * VocalAnalysisResult::kNumSlices) / (arr.numBars * stepsPerBar),
+                        0, VocalAnalysisResult::kNumSlices - 1);
+
+                    const float vocalMidi = analysis.sliceAvgMidi[static_cast<size_t> (globalSlice)];
+                    const float vocalVoiced = analysis.sliceVoicedRatio[static_cast<size_t> (globalSlice)];
+
+                    if (isRomanticChorus)
+                    {
+                        // Lock onto the vocal's main chorus motif & echo/harmonize it in upper piano register
+                        const int motifIdx = (bar * stepsPerBar + step) % 16;
+                        const float chorusMidi = analysis.chorusMotifMidi[static_cast<size_t> (motifIdx)];
+
+                        if (vocalVoiced > 0.2f && vocalMidi > 36.0f)
+                        {
+                            // Follow the vocal's live contour in a lyrical upper octave
+                            targetMidi = vocalMidi + 12.0f;
+                        }
+                        else if (chorusMidi > 36.0f)
+                        {
+                            // During vocal breaths/gaps, play the main chorus motif as a romantic piano fill!
+                            targetMidi = chorusMidi + 12.0f;
+                        }
+                    }
+                    else if (vocalVoiced > 0.2f && vocalMidi > 36.0f)
+                    {
+                        targetMidi = vocalMidi + 12.0f;
+                    }
+                }
+
+                // Quantize strictly to the chosen Root Key & Scale in piano right-hand range (67..86)
+                while (targetMidi < 67.0f) targetMidi += 12.0f;
+                while (targetMidi > 86.0f) targetMidi -= 12.0f;
+                const int quantizedNote = quantizeMidiToScale (targetMidi, arr.rootPc, scale, 67, 86);
+
+                GeneratedNote mel;
+                mel.startBeats = std::max (0.0, barStart + static_cast<double> (step) * 0.5 + jitterTime());
+                mel.durationBeats = isAccentStep ? 0.85 : 0.45;
+                mel.midiNote = quantizedNote;
+                mel.velocity = jitterVel (isAccentStep ? 86 : 72);
+                mel.channel = 2;
+                arr.notes.push_back (mel);
             }
-
-            // Cadence & progression flow rules
-            if (bar == 0 && cand.degreeIdx == 0)
-                score += 1.4f; // Strong tonic start
-            if (bar == out.numBars - 1 && (cand.degreeIdx == 0 || cand.degreeIdx == 4 || cand.degreeIdx == 3))
-                score += 0.9f; // Natural phrase turnaround/resolution
-
-            // Avoid repeating exact same chord back-to-back unless vocal is a static drone
-            if (cand.degreeIdx == prevDegree && styleIndex != 4)
-                score -= 1.85f;
-            if (styleIndex == 4 && (cand.degreeIdx == 0 || cand.degreeIdx == 4))
-                score += 1.5f; // Sufi / Raga drone favors Sa & Pa anchors
-
-            // Style emotional bias
-            const bool isMinorTriad = cand.label.endsWith ("m");
-            if (styleIndex == 1 && isMinorTriad)         // Emotional / Sad
-                score += 0.85f;
-            else if (styleIndex == 2 && (cand.degreeIdx == 0 || cand.degreeIdx == 3 || cand.degreeIdx == 5)) // Romantic
-                score += 0.65f;
-            else if (styleIndex == 3 && !isMinorTriad)   // Uplifting / Pop
-                score += 0.80f;
-
-            // Controlled variation jitter so "Regenerate" explores tasteful alternatives
-            if (variationSeed > 0)
-                score += uniSigned (rng) * 0.45f;
-
-            if (score > bestChordScore)
-            {
-                bestChordScore = score;
-                bestCandIdx = ci;
-            }
-        }
-
-        const auto& chosen = candidates[static_cast<size_t> (bestCandIdx)];
-        prevDegree = chosen.degreeIdx;
-
-        BarChordInfo info;
-        info.barIndex = bar;
-        info.degreeIndex = chosen.degreeIdx;
-        info.chordRootPc = chosen.chordRootPc;
-        info.chordName = chosen.label;
-        info.swaraLabel = chosen.swara;
-        info.midiNotes = chosen.notes;
-        info.noteCount = chosen.count;
-        out.chords.push_back (info);
-
-        // Emit Chord MIDI Notes (Channel 1) with natural human strum + velocity contour
-        const double barStartBeats = bar * 4.0;
-        const double beatsPerSec = out.bpm / 60.0;
-        const double strumStepBeats = (static_cast<double> (strumMs) * 0.001) * beatsPerSec;
-
-        for (int ni = 0; ni < info.noteCount; ++ni)
-        {
-            const double timingJitter = static_cast<double> (uniSigned (rng) * humanizeAmount * 0.032);
-            const double startB = std::max (0.0, barStartBeats + ni * strumStepBeats + timingJitter);
-            const double durJitter = static_cast<double> (uniSigned (rng) * humanizeAmount * 0.08);
-            const double durB = std::clamp (3.82 + durJitter - ni * strumStepBeats, 1.5, 3.96);
-
-            // Natural voicing balance: warm bass & top note, slightly softer inner voices
-            int baseVel = (ni == 0) ? 88 : (ni == info.noteCount - 1 ? 84 : 74);
-            if (bar == 0)
-                baseVel += 5;
-            const int velJitter = static_cast<int> (std::lround (uniSigned (rng) * humanizeAmount * 14.0f));
-
-            GeneratedNote gn;
-            gn.startBeats = startB;
-            gn.durationBeats = durB;
-            gn.midiNote = std::clamp (info.midiNotes[static_cast<size_t> (ni)], 24, 108);
-            gn.velocity = std::clamp (baseVel + velJitter, 35, 122);
-            gn.channel = 1;
-            out.notes.push_back (gn);
         }
     }
 
-    // Step 2: Generate Suitable Counter-Melody (Channel 2) around the vocal contour
-    if (melodyDensity > 0.04f)
+    // Sort all notes chronologically
+    std::sort (arr.notes.begin(), arr.notes.end(), [] (const GeneratedNote& a, const GeneratedNote& b)
     {
-        const int stepsPerBar = 8; // 8th-note grid
-        const int totalSteps = out.numBars * stepsPerBar;
-        int lastMelodyNote = out.chords[0].midiNotes[3] + 12; // Start near upper chord 5th
+        if (std::abs (a.startBeats - b.startBeats) > 1e-6)
+            return a.startBeats < b.startBeats;
+        return a.midiNote < b.midiNote;
+    });
 
-        for (int step = 0; step < totalSteps; ++step)
-        {
-            const int bar = step / stepsPerBar;
-            const int stepInBar = step % stepsPerBar;
-            const auto& chord = out.chords[static_cast<size_t> (bar)];
-
-            const int sliceIdx = std::clamp ((step * VocalAnalysisResult::kNumSlices) / totalSteps,
-                                             0, VocalAnalysisResult::kNumSlices - 1);
-            const float vocalActivity = analysis.valid ? analysis.sliceVoicedRatio[static_cast<size_t> (sliceIdx)] : 0.0f;
-            const float vocalMidi = analysis.valid ? analysis.sliceAvgMidi[static_cast<size_t> (sliceIdx)] : -1.0f;
-
-            // Play more expressive fills in vocal pauses; stay sparse & supportive when vocal is singing
-            const bool isVocalGap = (vocalActivity < 0.28f);
-            float triggerProb = isVocalGap ? (0.35f + melodyDensity * 0.55f)
-                                           : (0.08f + melodyDensity * 0.24f);
-
-            if (stepInBar == 0 || stepInBar == 4)
-                triggerProb += 0.18f;
-
-            if (uni01 (rng) > triggerProb)
-                continue;
-
-            // Pick a target pitch from chord tones or stepwise scale motion
-            int targetMidi = lastMelodyNote;
-            if (stepInBar == 0 || stepInBar == 4)
-            {
-                // Anchor on chord 3rd or 5th in upper octave
-                const int toneSlot = (uni01 (rng) < 0.55f) ? 2 : 3;
-                targetMidi = chord.midiNotes[static_cast<size_t> (toneSlot)] + 12;
-            }
-            else
-            {
-                const int stepMove = (uni01 (rng) < 0.5f) ? 2 : -2;
-                targetMidi = lastMelodyNote + stepMove;
-            }
-
-            int note = snapMidiToScale (targetMidi, out.rootPc, sc);
-
-            // Keep counter-melody separated from lead vocal pitch so they harmonize instead of colliding
-            if (vocalMidi > 0.0f && std::abs (static_cast<float> (note) - vocalMidi) < 2.5f)
-            {
-                note = snapMidiToScale (note + (note >= vocalMidi ? 4 : -4), out.rootPc, sc);
-            }
-
-            note = std::clamp (note, 60, 88);
-            lastMelodyNote = note;
-
-            const double stepStart = step * 0.5;
-            const double humanOffset = static_cast<double> (uniSigned (rng) * humanizeAmount * 0.045);
-            const double noteStart = std::max (0.0, stepStart + humanOffset);
-            const double maxRemInBar = (bar + 1) * 4.0 - noteStart;
-            const double baseDur = isVocalGap ? 0.85 : 1.35;
-            const double noteDur = std::clamp (baseDur + uniSigned (rng) * 0.2, 0.35, std::max (0.35, maxRemInBar - 0.05));
-
-            // Phrase arch velocity + human touch
-            const float phraseArc = std::sin (static_cast<float> (stepInBar) / 7.0f * 3.14159f);
-            const int baseVel = static_cast<int> (std::lround (68.0f + phraseArc * 20.0f + (isVocalGap ? 8.0f : -4.0f)));
-            const int velJitter = static_cast<int> (std::lround (uniSigned (rng) * humanizeAmount * 15.0f));
-
-            GeneratedNote mn;
-            mn.startBeats = noteStart;
-            mn.durationBeats = noteDur;
-            mn.midiNote = note;
-            mn.velocity = std::clamp (baseVel + velJitter, 35, 118);
-            mn.channel = 2;
-            out.notes.push_back (mn);
-
-            // Skip next 8th-note slot when note sustains longer so melody breathes naturally
-            if (noteDur > 0.75)
-                ++step;
-        }
-    }
-
-    std::sort (out.notes.begin(), out.notes.end(),
-               [] (const GeneratedNote& a, const GeneratedNote& b) { return a.startBeats < b.startBeats; });
-
-    return out;
+    return arr;
 }
 
 bool ChordMelodyEngine::writeMidiFile (const GeneratedArrangement& arrangement,
@@ -340,60 +437,67 @@ bool ChordMelodyEngine::writeMidiFile (const GeneratedArrangement& arrangement,
                                        bool includeChords,
                                        bool includeMelody)
 {
-    constexpr int tpq = 480;
     juce::MidiFile midiFile;
-    midiFile.setTicksPerQuarterNote (tpq);
+    constexpr int ticksPerQuarter = 960;
+    midiFile.setTicksPerQuarterNote (ticksPerQuarter);
 
-    // Track 0: Tempo & Time Signature
+    // Track 0: Tempo & Time Signature (FL Studio reads this for exact BPM sync)
     juce::MidiMessageSequence metaTrack;
-    const int mpqn = static_cast<int> (std::llround (60000000.0 / std::clamp (arrangement.bpm, 40.0, 240.0)));
-    metaTrack.addEvent (juce::MidiMessage::tempoMetaEvent (mpqn), 0.0);
+    const int microsPerQuarter = static_cast<int> (std::round (60000000.0 / std::clamp (arrangement.bpm, 50.0, 200.0)));
+    metaTrack.addEvent (juce::MidiMessage::tempoMetaEvent (microsPerQuarter), 0.0);
     metaTrack.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0.0);
-    metaTrack.updateMatchedPairs();
+    metaTrack.addEvent (juce::MidiMessage::textMetaEvent (3, "VocalChord AI"), 0.0);
+    metaTrack.sort();
     midiFile.addTrack (metaTrack);
 
-    // Track 1: Chords (Channel 1)
-    if (includeChords)
+    juce::MidiMessageSequence chordsTrack;
+    juce::MidiMessageSequence melodyTrack;
+    chordsTrack.addEvent (juce::MidiMessage::textMetaEvent (3, "Piano Chords"), 0.0);
+    melodyTrack.addEvent (juce::MidiMessage::textMetaEvent (3, "Chorus Melody"), 0.0);
+
+    bool hasChords = false;
+    bool hasMelody = false;
+
+    for (const auto& n : arrangement.notes)
     {
-        juce::MidiMessageSequence chordTrack;
-        for (const auto& n : arrangement.notes)
-        {
-            if (n.channel != 1)
-                continue;
-            const double startTick = std::max (0.0, n.startBeats * tpq);
-            const double endTick   = std::max (startTick + 30.0, (n.startBeats + n.durationBeats) * tpq);
-            chordTrack.addEvent (juce::MidiMessage::noteOn (1, n.midiNote, static_cast<juce::uint8> (n.velocity)), startTick);
-            chordTrack.addEvent (juce::MidiMessage::noteOff (1, n.midiNote), endTick);
-        }
-        chordTrack.updateMatchedPairs();
-        midiFile.addTrack (chordTrack);
+        if (n.channel == 1 && !includeChords) continue;
+        if (n.channel == 2 && !includeMelody) continue;
+
+        const double startTick = std::max (0.0, n.startBeats * static_cast<double> (ticksPerQuarter));
+        const double endTick   = startTick + std::max (60.0, n.durationBeats * static_cast<double> (ticksPerQuarter));
+        const int noteNum      = std::clamp (n.midiNote, 24, 108);
+        const juce::uint8 vel  = static_cast<juce::uint8> (std::clamp (n.velocity, 1, 127));
+
+        auto& targetSeq = (n.channel == 2) ? melodyTrack : chordsTrack;
+        if (n.channel == 2) hasMelody = true; else hasChords = true;
+
+        targetSeq.addEvent (juce::MidiMessage::noteOn (1, noteNum, vel), startTick);
+        targetSeq.addEvent (juce::MidiMessage::noteOff (1, noteNum), endTick);
     }
 
-    // Track 2: Counter-Melody (Channel 2)
-    if (includeMelody)
+    if (hasChords)
     {
-        juce::MidiMessageSequence melodyTrack;
-        for (const auto& n : arrangement.notes)
-        {
-            if (n.channel != 2)
-                continue;
-            const double startTick = std::max (0.0, n.startBeats * tpq);
-            const double endTick   = std::max (startTick + 30.0, (n.startBeats + n.durationBeats) * tpq);
-            melodyTrack.addEvent (juce::MidiMessage::noteOn (2, n.midiNote, static_cast<juce::uint8> (n.velocity)), startTick);
-            melodyTrack.addEvent (juce::MidiMessage::noteOff (2, n.midiNote), endTick);
-        }
+        chordsTrack.sort();
+        chordsTrack.updateMatchedPairs();
+        midiFile.addTrack (chordsTrack);
+    }
+
+    if (hasMelody)
+    {
+        melodyTrack.sort();
         melodyTrack.updateMatchedPairs();
         midiFile.addTrack (melodyTrack);
     }
 
+    destinationFile.getParentDirectory().createDirectory();
     if (destinationFile.existsAsFile())
         destinationFile.deleteFile();
 
-    juce::FileOutputStream stream (destinationFile);
-    if (!stream.openedOk())
+    juce::FileOutputStream outStream (destinationFile);
+    if (!outStream.openedOk())
         return false;
 
-    return midiFile.writeTo (stream);
+    return midiFile.writeTo (outStream, 1); // Format 1 (multi-track, standard for FL Studio)
 }
 
 } // namespace VocalAI

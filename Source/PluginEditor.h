@@ -64,8 +64,8 @@ private:
     juce::ComboBox rootBox, scaleBox, barsBox, styleBox;
     juce::Label rootLabel, scaleLabel, barsLabel, styleLabel;
 
-    juce::Slider humanizeSlider, strumSlider, melodySlider, previewVolSlider;
-    juce::Label humanizeLabel, strumLabel, melodyLabel, previewVolLabel;
+    juce::Slider bpmSlider, humanizeSlider, strumSlider, melodySlider, previewVolSlider;
+    juce::Label bpmLabel, humanizeLabel, strumLabel, melodyLabel, previewVolLabel;
 
     juce::TextButton loadVocalBtn { "LOAD VOCAL" };
     juce::TextButton playBtn      { "PLAY PREVIEW" };
@@ -78,6 +78,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> barsAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> styleAttachment;
 
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> humanizeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> strumAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> melodyAttachment;

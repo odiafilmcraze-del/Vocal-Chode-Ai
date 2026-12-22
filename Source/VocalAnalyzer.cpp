@@ -410,6 +410,54 @@ VocalAnalysisResult VocalAnalyzer::analyzeFile (const juce::File& file) const
         }
     }
 
+
+    // Detect the most active / expressive 16-slice region as the main vocal chorus
+    {
+        constexpr int win = 16;
+        float bestChorusScore = -1.0f;
+        int bestStart = 0;
+
+        for (int start = 0; start <= VocalAnalysisResult::kNumSlices - win; ++start)
+        {
+            float voicedSum = 0.0f;
+            float pitchVar = 0.0f;
+            float prevMidi = -1.0f;
+            int voicedCount = 0;
+
+            for (int k = 0; k < win; ++k)
+            {
+                const int idx = start + k;
+                const float vr = res.sliceVoicedRatio[static_cast<size_t> (idx)];
+                const float midi = res.sliceAvgMidi[static_cast<size_t> (idx)];
+                voicedSum += vr;
+                if (vr > 0.15f && midi > 20.0f)
+                {
+                    ++voicedCount;
+                    if (prevMidi > 20.0f)
+                        pitchVar += std::abs (midi - prevMidi);
+                    prevMidi = midi;
+                }
+            }
+
+            // Favor middle/latter chorus sections with strong singing & melodic movement
+            const float posWeight = (start >= 8 && start <= 44) ? 1.15f : 1.0f;
+            const float score = (voicedSum * 2.0f + std::min (pitchVar * 0.15f, 4.0f) + static_cast<float> (voicedCount) * 0.1f) * posWeight;
+            if (score > bestChorusScore)
+            {
+                bestChorusScore = score;
+                bestStart = start;
+            }
+        }
+
+        res.chorusStartSlice = bestStart;
+        res.chorusEndSlice = std::min (VocalAnalysisResult::kNumSlices, bestStart + win);
+        for (int k = 0; k < win; ++k)
+        {
+            const int idx = std::min (VocalAnalysisResult::kNumSlices - 1, bestStart + k);
+            res.chorusMotifMidi[static_cast<size_t> (k)] = res.sliceAvgMidi[static_cast<size_t> (idx)];
+        }
+    }
+
     res.detectedRootPc = bestRoot;
     res.detectedScaleIndex = bestScale;
     res.keyConfidence = std::clamp ((bestScore - secondBestScore) * 3.5f + 0.45f, 0.15f, 0.99f);

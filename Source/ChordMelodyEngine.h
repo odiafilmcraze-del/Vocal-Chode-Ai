@@ -8,10 +8,11 @@
 namespace VocalAI
 {
 
-inline constexpr std::array<const char*, 5> kStyleNames = {
+inline constexpr std::array<const char*, 6> kStyleNames = {
+    "Romantic Piano + Chorus",
+    "Basic Chords Only",
     "Auto Vocal-Fit",
     "Emotional / Sad",
-    "Romantic / Bollywood",
     "Uplifting / Pop",
     "Sufi / Raga Drone"
 };
@@ -22,7 +23,7 @@ struct GeneratedNote
     double durationBeats = 1.0;
     int midiNote = 60;
     int velocity = 90;
-    int channel = 1; // 1 = Chords, 2 = Counter-Melody
+    int channel = 1; // 1 = Piano Chords, 2 = Chorus / Counter Melody
 };
 
 struct BarChordInfo
@@ -38,10 +39,11 @@ struct BarChordInfo
 
 struct GeneratedArrangement
 {
-    double bpm = 120.0;
-    int numBars = 4;
+    double bpm = 90.0;
+    int numBars = 8;
     int rootPc = 0;
     int scaleIndex = 0;
+    int styleIndex = 0;
     std::vector<BarChordInfo> chords;
     std::vector<GeneratedNote> notes;
 };
@@ -52,6 +54,7 @@ public:
     static GeneratedArrangement generate (const VocalAnalysisResult& analysis,
                                           int rootPc,
                                           int scaleIndex,
+                                          double bpm,
                                           int numBars,
                                           int styleIndex,
                                           float humanizeAmount,   // 0.0 .. 1.0
