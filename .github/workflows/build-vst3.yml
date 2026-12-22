@@ -1,4 +1,4 @@
-name: Build Windows VST3 (Mobox Friendly)
+name: Build Windows Standalone & VST3 (Mobox Friendly)
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-windows-vst3:
+  build-windows:
     runs-on: windows-latest
 
     steps:
@@ -14,25 +14,21 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure CMake
-        run: cmake -B build -A x64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
 
-      - name: Build VST3 Plugin
-        run: cmake --build build --config Release --target VocalChordAI_VST3 --parallel
+      - name: Build Standalone EXE & VST3 (Release)
+        run: cmake --build build --config Release --target VocalChordAI_Standalone VocalChordAI_VST3 --parallel
 
-      - name: Verify VST3 bundle exists
+      - name: Collect Build Artifacts
         shell: pwsh
         run: |
-          $vstPath = "build/VocalChordAI_artefacts/Release/VST3/VocalChord AI.vst3"
-          if (-not (Test-Path $vstPath)) {
-            Write-Error "VST3 bundle not found at: $vstPath"
-            Get-ChildItem -Recurse build -Filter "*.vst3" | Select-Object FullName
-            exit 1
-          }
-          Write-Host "Found VST3 at: $vstPath"
+          New-Item -ItemType Directory -Force -Path dist/Standalone | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/VST3 | Out-Null
+          Copy-Item -Recurse -Force "build/VocalChordAI_artefacts/Release/Standalone/*" "dist/Standalone/"
+          Copy-Item -Recurse -Force "build/VocalChordAI_artefacts/Release/VST3/*" "dist/VST3/"
 
-      - name: Upload VST3 Artifact
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VocalChordAI-Windows-x64-Mobox-VST3
-          path: build/VocalChordAI_artefacts/Release/VST3/
-          if-no-files-found: error
+          name: VocalChordAI-Windows-x64-Standalone-VST3
+          path: dist/
