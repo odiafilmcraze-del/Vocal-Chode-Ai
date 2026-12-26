@@ -1,4 +1,4 @@
-name: Build Windows Standalone & VST3 (Mobox Friendly)
+name: Build SwarArrangerAI VST3 (Windows x64)
 
 on:
   push:
@@ -7,28 +7,20 @@ on:
 
 jobs:
   build-windows:
-    runs-on: windows-2022
+    runs-on: windows-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Configure CMake
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+        run: cmake -B build -A x64
 
-      - name: Build Standalone EXE & VST3 (Release)
-        run: cmake --build build --config Release --target VocalChordAI_Standalone VocalChordAI_VST3 --parallel
+      - name: Build VST3 Release
+        run: cmake --build build --config Release --target SwarArrangerAI_VST3 --parallel
 
-      - name: Collect Build Artifacts
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist/Standalone | Out-Null
-          New-Item -ItemType Directory -Force -Path dist/VST3 | Out-Null
-          Copy-Item -Recurse -Force "build/VocalChordAI_artefacts/Release/Standalone/*" "dist/Standalone/"
-          Copy-Item -Recurse -Force "build/VocalChordAI_artefacts/Release/VST3/*" "dist/VST3/"
-
-      - name: Upload Artifact
+      - name: Upload VST3 Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VocalChordAI-Windows-x64-Standalone-VST3
-          path: dist/
+          name: SwarArrangerAI-Windows-x64-VST3
+          path: build/SwarArrangerAI_artefacts/Release/VST3/SwarArrangerAI.vst3/Contents/x86_64-win/SwarArrangerAI.vst3
