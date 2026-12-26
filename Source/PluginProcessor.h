@@ -1,93 +1,73 @@
 #pragma once
+#include <JuceHeader.h>
+#include "IndianMusicEngine.h"
+#include "SimpleSynth.h"
 
-#include <juce_audio_processors/juce_audio_processors.h>
-#include <array>
-#include <atomic>
-#include <vector>
-#include "VocalAnalyzer.h"
-#include "ChordMelodyEngine.h"
-
-class VocalChordAudioProcessor : public juce::AudioProcessor
+class SwarArrangerAudioProcessor : public juce::AudioProcessor
 {
 public:
-    VocalChordAudioProcessor();
-    ~VocalChordAudioProcessor() override;
+    SwarArrangerAudioProcessor();
+    ~SwarArrangerAudioProcessor() override = default;
 
-    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override;
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
 
-    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
-    bool hasEditor() const override;
+    bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override;
+    const juce::String getName() const override { return "SwarArrangerAI"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return true; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.5; }
 
-    bool acceptsMidi() const override;
-    bool producesMidi() const override;
-    bool isMidiEffect() const override;
-    double getTailLengthSeconds() const override;
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
 
-    int getNumPrograms() override;
-    int getCurrentProgram() override;
-    void setCurrentProgram (int index) override;
-    const juce::String getProgramName (int index) override;
-    void changeProgramName (int index, const juce::String& newName) override;
+    void getStateInformation(juce::MemoryBlock& destData) override;
+    void setStateInformation(const void* data, int sizeInBytes) override;
 
-    void getStateInformation (juce::MemoryBlock& destData) override;
-    void setStateInformation (const void* data, int sizeInBytes) override;
+    // UI Actions
+    void startAnalysis();
+    void stopAndGenerate();
+    void toggleInternalPreview();
+    juce::File exportMidiToTemp(int trackFilter);
 
-    juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
+    bool getIsAnalyzing() const { return isAnalyzing.load(); }
+    bool getIsInternalPreviewPlaying() const { return internalPreviewPlaying.load(); }
+    double getCurrentPlayheadBeat() const { return currentPlayheadBeat.load(); }
 
-    // Vocal & Arrangement API for Editor
-    void loadAndAnalyzeVocal (const juce::File& file);
-    void regenerateArrangement (bool bumpSeed = false);
-    juce::File prepareTempMidiFile();
-    bool exportMidiToFile (const juce::File& destFile);
-
-    void togglePreviewPlayback() noexcept;
-    bool isPreviewPlaying() const noexcept { return previewPlaying.load (std::memory_order_relaxed); }
-    double getPlayheadBeat() const noexcept { return playheadBeatAtomic.load (std::memory_order_relaxed); }
-
-    const VocalAI::VocalAnalysisResult& getAnalysis() const noexcept { return currentAnalysis; }
-    const VocalAI::GeneratedArrangement& getArrangement() const noexcept { return currentArrangement; }
-    juce::CriticalSection& getDataLock() noexcept { return dataLock; }
-
-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
-
-private:
-    struct SynthVoice
+    swar::ArrangementData getArrangementSnapshot() const
     {
-        bool active = false;
-        int midiNote = 60;
-        int channel = 1;
-        double phase = 0.0;
-        double phaseInc = 0.0;
-        float velocity = 0.8f;
-        float env = 0.0f;
-        bool releasing = false;
-    };
-
-    void triggerSynthNote (int midiNote, int channel, int velocity) noexcept;
-    void releaseSynthNote (int midiNote, int channel) noexcept;
-    void releaseAllSynthNotes() noexcept;
+        const juce::ScopedLock sl(dataLock);
+        return arrangement;
+    }
 
     juce::AudioProcessorValueTreeState apvts;
-    VocalAI::VocalAnalyzer analyzer;
 
-    juce::CriticalSection dataLock;
-    VocalAI::VocalAnalysisResult currentAnalysis;
-    VocalAI::GeneratedArrangement currentArrangement;
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    std::atomic<int> variationSeed { 0 };
-    std::atomic<bool> previewPlaying { false };
-    std::atomic<bool> resetPlayheadRequested { false };
-    std::atomic<double> playheadBeatAtomic { 0.0 };
+    mutable juce::CriticalSection dataLock;
+    swar::IndianMusicEngine engine;
+    swar::ArrangementData arrangement;
+    swar::SimpleSynth synth;
+
+    std::atomic<bool> isAnalyzing { false };
+    std::atomic<bool> internalPreviewPlaying { false };
+    std::atomic<double> currentPlayheadBeat { 0.0 };
 
     double currentSampleRate = 44100.0;
-    double playheadBeat = 0.0;
-    std::array<SynthVoice, 24> voices{};
+    double lastHostBpm = 110.0;
+    double prevBeat = -1.0;
+    bool wasPlaying = false;
+    std::vector<float> monoTemp;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChordAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SwarArrangerAudioProcessor)
 };
