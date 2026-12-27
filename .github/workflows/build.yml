@@ -1,0 +1,35 @@
+name: Build VocalChord 1-3-5 Simple v3 VST3 (Windows)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-vst3:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout Plugin Repo
+        uses: actions/checkout@v4
+
+      - name: Checkout JUCE 7.0.12
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: 7.0.12
+          path: JUCE
+          fetch-depth: 1
+
+      - name: Configure CMake
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 Release
+        run: cmake --build build --config Release --target VocalChord_VST3 --parallel
+
+      - name: Upload VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VocalChord-135-Simple-v3-VST3-Windows-x64
+          path: build/VocalChord_artefacts/Release/VST3/
+          if-no-files-found: error
