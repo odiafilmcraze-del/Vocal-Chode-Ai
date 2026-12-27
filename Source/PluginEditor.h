@@ -1,89 +1,102 @@
 #pragma once
-#include <JuceHeader.h>
+
+#include <functional>
+#include <memory>
 #include "PluginProcessor.h"
 
-class MidiDragTile : public juce::Component
+// Clean external drag-and-drop pad: drag generated .mid straight into FL Studio 20 Piano Roll / Channel Rack
+class MidiDragPad : public juce::Component
 {
 public:
-    MidiDragTile(juce::String titleText, juce::Colour accentCol, std::function<juce::File()> exportFn)
-        : title(std::move(titleText)), accent(accentCol), onExport(std::move(exportFn)) {}
+    MidiDragPad();
 
-    void paint(juce::Graphics& g) override
-    {
-        auto r = getLocalBounds().toFloat().reduced(2.0f);
-        g.setColour(isHovered ? accent.withAlpha(0.28f) : juce::Colour(0xFF1F2430));
-        g.fillRoundedRectangle(r, 8.0f);
-        g.setColour(accent);
-        g.drawRoundedRectangle(r, 8.0f, 1.5f);
+    void setStatus (int validBarCount, const juce::String& overrideMsg);
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp   (const juce::MouseEvent& e) override;
 
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(13.0f, juce::Font::bold));
-        g.drawText(title, r.removeFromTop(r.getHeight() * 0.58f), juce::Justification::centredBottom);
-
-        g.setColour(juce::Colour(0xFF9CA3AF));
-        g.setFont(juce::Font(11.0f));
-        g.drawText("Drag to FL Piano Roll", r, juce::Justification::centredTop);
-    }
-
-    void mouseEnter(const juce::MouseEvent&) override { isHovered = true; repaint(); }
-    void mouseExit(const juce::MouseEvent&) override  { isHovered = false; repaint(); }
-
-    void mouseDown(const juce::MouseEvent&) override { dragStarted = false; }
-
-    void mouseDrag(const juce::MouseEvent& e) override
-    {
-        if (!dragStarted && e.getDistanceFromDragStart() > 6 && onExport)
-        {
-            dragStarted = true;
-            auto f = onExport();
-            if (f.existsAsFile())
-                juce::DragAndDropContainer::performExternalDragDropOfFiles({ f.getFullPathName() }, false, this);
-        }
-    }
+    std::function<juce::File()> onCreateTempMidiFile;
+    std::function<void()>       onClickedWithoutDrag;
 
 private:
-    juce::String title;
-    juce::Colour accent;
-    std::function<juce::File()> onExport;
-    bool isHovered = false;
-    bool dragStarted = false;
+    int          barCount    = 0;
+    bool         dragStarted = false;
+    juce::String toastText;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MidiDragPad)
 };
 
-class SwarArrangerAudioProcessorEditor : public juce::AudioProcessorEditor,
-                                         private juce::Timer
+class VocalChordAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                       private juce::Timer
 {
 public:
-    explicit SwarArrangerAudioProcessorEditor(SwarArrangerAudioProcessor&);
-    ~SwarArrangerAudioProcessorEditor() override = default;
+    explicit VocalChordAudioProcessorEditor (VocalChordAudioProcessor&);
+    ~VocalChordAudioProcessorEditor() override;
 
-    void paint(juce::Graphics&) override;
+    void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent& e) override;
 
 private:
     void timerCallback() override;
-    void setupSlider(juce::Slider& s, juce::Label& l, const juce::String& name);
+    void buildStaticBackground();
+    void drawMainCard (juce::Graphics& g) const;
+    void drawBarStrip (juce::Graphics& g) const;
+    void showBarMenu (int barIdx, juce::Rectangle<int> anchor);
+    void setToast (const juce::String& msg, int ticks = 50);
+    juce::File writeTempMidiForDrag();
+    void triggerSaveMidi();
 
-    SwarArrangerAudioProcessor& processor;
+    VocalChordAudioProcessor& audioProcessor;
+    juce::Image cachedBg;
 
-    juce::TextButton analyzeBtn { "1. Analyze Vocal" };
-    juce::TextButton generateBtn { "2. Stop & Generate Music" };
-    juce::TextButton previewBtn { "Play Preview" };
-    juce::ToggleButton muteBtn { "Mute Preview" };
+    // Layout rects (simple compact 460 x 302 window)
+    juce::Rectangle<int> mainCardRect;
+    juce::Rectangle<int> barStripRect;
+    juce::Rectangle<int> barTiles[8];
 
-    juce::ComboBox genreBox, pianoStyleBox, bpmModeBox, preIntroBox, outroBox;
-    juce::Label genreLbl, pianoStyleLbl, bpmModeLbl, manualBpmLbl, preIntroLbl, outroLbl;
-    juce::Slider manualBpmSlider;
+    // Header buttons
+    juce::TextButton autoKeyBtn { "AUTO KEY" };
+    juce::TextButton clearBtn   { "CLEAR" };
 
-    juce::Slider pianoSlider, bassSlider, padSlider, hookSlider;
-    juce::Label pianoLbl, bassLbl, padLbl, hookLbl;
+    // Key selectors inside main card
+    juce::Label    rootLabel, scaleLabel;
+    juce::ComboBox rootBox, scaleBox;
 
-    std::unique_ptr<MidiDragTile> dragPiano, dragBass, dragHook, dragFull;
+    // Compact 8-bar strip arrows
+    juce::TextButton prevPageBtn { "<" };
+    juce::TextButton nextPageBtn { ">" };
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> genreAtt, pianoStyleAtt, bpmModeAtt, preIntroAtt, outroAtt;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> manualBpmAtt, pianoAtt, bassAtt, padAtt, hookAtt;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAtt;
+    // Hero MIDI actions
+    MidiDragPad      dragPad;
+    juce::TextButton exportMidBtn { "EXPORT .MID" };
 
-    swar::ArrangementData cachedArr;
+    // Minimal footer controls
+    juce::ComboBox patternBox, octaveBox;
+    juce::Label    pianoLabel;
+    juce::Slider   pianoVolSlider;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SwarArrangerAudioProcessorEditor)
+    using ComboAttach  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    using SliderAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
+
+    std::unique_ptr<ComboAttach>  rootAttach, scaleAttach, patternAttach, octaveAttach;
+    std::unique_ptr<SliderAttach> pianoVolAttach;
+
+    std::unique_ptr<juce::FileChooser> activeFileChooser;
+
+    // Cached display state
+    int    pageIndex      = 0;
+    int    cachedBar      = 0;
+    float  cachedBarProg  = 0.0f;
+    double cachedBpm      = 120.0;
+    bool   cachedPlaying  = false;
+    bool   cachedVoiced   = false;
+    int    cachedValidCnt = 0;
+    VocalChordDSP::BarChord cachedActiveChord {};
+
+    juce::String toastMsg;
+    int          toastTicks = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChordAudioProcessorEditor)
 };
