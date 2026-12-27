@@ -1,18 +1,24 @@
-# VocalChord AI v2 (Windows 64-bit Standalone EXE + VST3 — Mobox / Wine Optimized)
+# VocalChord 1-3-5 Simple (v3 — Drag & Drop MIDI + Clean UI)
 
-Vocal-to-Chord Progression & Chorus-Tracking Piano Melody engine built with **JUCE 7.0.12** and **CMake**.
+Ultra-lightweight C++17 / JUCE 7.0.12 VST3 plugin for FL Studio 20 with a **minimal, clutter-free `460 x 302` interface**, built-in **MIDI File Drag & Drop**, and 1-click **`.mid` Export**.
 
-## What's New in v2
-- **Standalone `.exe` + VST3 Dual Build:** Run `VocalChord AI.exe` directly on the Mobox desktop (no Fruity Wrapper crashes in FL Studio 20!), or load `VocalChord AI.vst3` in FL Studio 21 / GameHub.
-- **Romantic Piano + Chorus Mode:** Flowing broken piano arpeggios + right-hand lyrical melody that detects and follows your vocal's main chorus motif.
-- **Basic Chords Only Mode:** Clean, warm sustained voice-led piano chords without extra melody.
-- **Manual + Auto BPM & Key/Scale:** Auto-detects Key/Raga and BPM on vocal load, with manual Root Key, Scale, and BPM (50-200) controls that instantly regenerate and quantize all chords and melody.
-- **Full Vocal Length Sync:** `Full Vocal`, `4 Bars`, `8 Bars`, `16 Bars`, and `32 Bars` options.
-- **FL Studio MIDI Drag & Export Fix:** Generates fresh Format-1 `.mid` files (960 PPQ) with exact Tempo & Time Signature meta-events.
+The full bar-by-bar Kurfaat-style analysis engine runs automatically under the hood:
+- Diatonic `1-3-5` triad counting inside the locked `ROOT` + `SCALE`.
+- Clean vocal analysis (YIN + harmonic confidence + stability streak + strong-beat weights).
+- Automatic Same-Melody Copy (`COPY`) and Phrase-End Turnaround (`TURN`).
+- Automatic Smart Gap Fill (`FILL`) for silent intro/middle/outro bars, resuming vocal analysis instantly when singing returns.
+- Built-in warm piano synth preview + live MIDI output.
 
-## GitHub Actions Cloud Build
-1. Upload the contents **inside** `VocalChordAI/` (including `.github/workflows/build.yml`) to your GitHub repository.
-2. Open the **Actions** tab and run **Build Windows Standalone & VST3 (Mobox Friendly)**.
-3. Download the `VocalChordAI-Windows-x64-Standalone-VST3` artifact zip.
-   - **For FL Studio 20 (Mobox):** Run `Standalone/VocalChord AI.exe` directly on the Mobox desktop, drop your vocal, generate chords/melody, and click `EXPORT .MID` (or drag into FL Studio 20).
-   - **For FL Studio 21 (GameHub / Mobox):** Copy `VST3/VocalChord AI.vst3` into `C:\Program Files\Common Files\VST3\` and rescan plugins.
+## Quick Workflow
+1. Load `VocalChord 1-3-5` on your dry vocal track (after Auto-Tune, before Reverb).
+2. Set `ROOT` & `SCALE` (or play ~2s and click `AUTO KEY`).
+3. Play the song in FL Studio 20 from Bar 1 to end.
+4. **Drag `DRAG MIDI TO FL STUDIO`** straight into FL Keys / Piano Roll / Channel Rack — OR click **`EXPORT .MID`** to save the `.mid` file.
+5. Optional: left-click any bar chip (`1..8`) to cycle its Top-3 vocal-matched chords; right-click to pick any chord or clear.
+
+## Build & Install (GitHub Actions -> FL Studio 20)
+1. Upload these files to a public GitHub repository (create `.github/workflows/build.yml` via **Add file -> Create new file**).
+2. Open **Actions** and wait for **Build VocalChord 1-3-5 Simple v3 VST3 (Windows)** to turn green.
+3. Download **VocalChord-135-Simple-v3-VST3-Windows-x64** from **Artifacts** and extract.
+4. Copy **`VocalChord 1-3-5.vst3`** to `C:\Program Files\Common Files\VST3\`.
+5. In FL Studio 20: **Options -> Manage plugins -> Find installed plugins**.
